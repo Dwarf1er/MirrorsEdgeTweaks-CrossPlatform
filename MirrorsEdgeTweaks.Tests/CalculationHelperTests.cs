@@ -1,5 +1,6 @@
 using MirrorsEdgeTweaks.Helpers;
 using MirrorsEdgeTweaks.Services;
+using MirrorsEdgeTweaks.Tests.TestSupport;
 using MirrorsEdgeTweaks.ViewModels;
 
 namespace MirrorsEdgeTweaks.Tests
@@ -143,6 +144,81 @@ namespace MirrorsEdgeTweaks.Tests
             var version = GameVersionHelper.GetGameVersion("");
 
             Assert.False(version.IsValid);
+        }
+    }
+
+    public sealed class TdGameVersionDetectorTests : IDisposable
+    {
+        private readonly TempDirectory _temp = new();
+
+        public void Dispose() => _temp.Dispose();
+
+        [Theory]
+        [InlineData("FF6DA87146E12E95C932FBA8D99244B0", "Original")]
+        [InlineData("9C05ED954D0470138B83FB859AFBD97E", "TdGame Fix (by Keku)")]
+        [InlineData("0F92289646781F18A15FDBAF61817238", "TdGame Fix + Time Trials Timer Fix")]
+        [InlineData("2090A0F24C332BA658BC549AB764BCFF", "Original")]
+        [InlineData("5B0067B8477495CD827B74B01FCE3862", "TdGame Fix (by Keku)")]
+        [InlineData("18F2F3064301C448B3192E8E0D51E987", "TdGame Fix + Time Trials Timer Fix")]
+        public void DetectFromSummary_MapsEachKnownGuid(string guid, string version)
+        {
+            Assert.Equal(version, TdGameVersionDetector.DetectFromSummary(Write(BuildPackage(guid))));
+        }
+
+        [Theory]
+        [InlineData("FF6DA87146E12E95C932FBA8D99244B0")]
+        [InlineData("9C05ED954D0470138B83FB859AFBD97E")]
+        [InlineData("18F2F3064301C448B3192E8E0D51E987")]
+        public void DetectFromSummary_ReadsTheGuidAsUELibDoes(string guid)
+        {
+            string path = Write(BuildPackage(guid));
+
+            Assert.Equal(TdGameVersionDetector.DetectTdGameVersion(path), TdGameVersionDetector.DetectFromSummary(path));
+        }
+
+        [Fact]
+        public void DetectFromSummary_ReturnsNull_ForAnUnknownGuid()
+        {
+            Assert.Null(TdGameVersionDetector.DetectFromSummary(Write(BuildPackage("00112233445566778899AABBCCDDEEFF"))));
+        }
+
+        [Fact]
+        public void DetectFromSummary_ReturnsNull_ForATruncatedSummary()
+        {
+            byte[] package = BuildPackage("9C05ED954D0470138B83FB859AFBD97E");
+
+            Assert.Null(TdGameVersionDetector.DetectFromSummary(Write(package[..(SyntheticTablesPackage.GuidField + 8)])));
+        }
+
+        [Fact]
+        public void DetectFromSummary_IdentifiesAPackageWhoseTablesAreDamaged()
+        {
+            byte[] package = BuildPackage("9C05ED954D0470138B83FB859AFBD97E");
+            int exportTable = BitConverter.ToInt32(package, SyntheticTablesPackage.ExportOffsetField);
+            BitConverter.GetBytes(0x7FFFFFF0).CopyTo(package, exportTable + 40);
+            string path = Write(package);
+
+            Assert.Throws<UnreadablePackageException>(() => UePackageGuard.RequireReadable(path));
+            Assert.Equal("TdGame Fix (by Keku)", TdGameVersionDetector.DetectFromSummary(path));
+        }
+
+        // The summary stores the GUID as four little-endian integers, which the detectors write as eight hex digits each.
+        private static byte[] BuildPackage(string guid)
+        {
+            var builder = new SyntheticTablesPackage();
+            builder.Import("Core", "Package", 0, "Core");
+            builder.Export(0, 0, "First", new byte[100]);
+            byte[] package = builder.Build();
+            for (int i = 0; i < 4; i++)
+                BitConverter.GetBytes(Convert.ToUInt32(guid.Substring(i * 8, 8), 16)).CopyTo(package, SyntheticTablesPackage.GuidField + i * 4);
+            return package;
+        }
+
+        private string Write(byte[] package)
+        {
+            string path = Path.Combine(_temp.Path, "TdGame.u");
+            File.WriteAllBytes(path, package);
+            return path;
         }
     }
 }

@@ -1,3 +1,4 @@
+using MirrorsEdgeTweaks.Helpers;
 using System.Globalization;
 using System.IO;
 using UELib;
@@ -20,10 +21,20 @@ namespace MirrorsEdgeTweaks.Services
     internal static class UePackageLocator
     {
         // Loads the summary and the name, import and export tables, but not the objects, which InitializePackage constructs.
+        // UELib loads must go through here, so that UePackageGuard checks each package before UELib reads it.
         public static UnrealPackage LoadHeader(string path)
         {
-            return UnrealLoader.LoadPackage(path, FileAccess.Read)
-                ?? throw new InvalidOperationException($"UELib failed to load package: {path}");
+            UePackageGuard.RequireReadable(path);
+            try
+            {
+                return UnrealLoader.LoadPackage(path, FileAccess.Read)
+                    ?? throw new InvalidOperationException($"UELib failed to load package: {path}");
+            }
+            catch (OutOfMemoryException)
+            {
+                LogOutOfMemory(path, "its tables");
+                throw;
+            }
         }
 
         public static UnrealPackage Load(string path)
@@ -33,12 +44,21 @@ namespace MirrorsEdgeTweaks.Services
             {
                 package.InitializePackage();
             }
-            catch
+            catch (Exception ex)
             {
                 package.Dispose();
+                if (ex is OutOfMemoryException)
+                    LogOutOfMemory(path, "its objects");
                 throw;
             }
             return package;
+        }
+
+        // The GC heap limit turns a runaway UELib allocation into this exception, which the callers report as a failed load.
+        private static void LogOutOfMemory(string path, string part)
+        {
+            long length = File.Exists(path) ? new FileInfo(path).Length : 0;
+            CrashLog.Write("Package load", $"{path} ({length:N0} bytes) ran out of memory while UELib read {part}.");
         }
 
         public static UeFunctionInfo? FindFunction(UnrealPackage package, string className, string funcName)

@@ -19,13 +19,8 @@ namespace MirrorsEdgeTweaks.Helpers
 
             // The package reader must be disposed before the file is rewritten,
             // because Windows refuses to replace a file while another handle is open on it.
-            using (var package = UnrealLoader.LoadPackage(tdGamePackagePath, FileAccess.Read))
+            using (var package = UePackageLocator.Load(tdGamePackagePath))
             {
-                package?.InitializePackage();
-
-                if (package == null)
-                    throw new Exception("Failed to load TdGame.u package.");
-
                 var tdPlayerController = package.FindObject<UClass>("TdPlayerController");
                 if (tdPlayerController == null)
                     throw new Exception("TdPlayerController class not found in TdGame.u");

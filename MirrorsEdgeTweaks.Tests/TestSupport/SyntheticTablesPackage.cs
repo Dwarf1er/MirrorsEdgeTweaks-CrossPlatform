@@ -10,6 +10,21 @@ namespace MirrorsEdgeTweaks.Tests.TestSupport
         public const uint ForcedExport = 0x00000001;
         private const ulong NameFlags = 0x0007001000000000;
 
+        // The summary fields sit at these offsets in every package this builds.
+        public const int HeaderSizeField = 8;
+        public const int FolderNameField = 12;
+        public const int NameCountField = 25;
+        public const int NameOffsetField = 29;
+        public const int ExportCountField = 33;
+        public const int ExportOffsetField = 37;
+        public const int ImportCountField = 41;
+        public const int DependsOffsetField = 49;
+        public const int GuidField = 53;
+        public const int GenerationCountField = 69;
+        public const int CompressionFlagsField = 93;
+        public const int ChunkCountField = 97;
+        public const int AdditionalPackagesField = 105;
+
         private readonly List<string> _names = new() { "None" };
         private readonly List<(int ClassPackage, int ClassName, int Outer, int ObjectName)> _imports = new();
         private readonly List<(int ClassIndex, int Outer, int Name, uint ExportFlags, byte[] Data)> _exports = new();
@@ -39,7 +54,8 @@ namespace MirrorsEdgeTweaks.Tests.TestSupport
             return _exports.Count;
         }
 
-        public byte[] Build(uint packageFlags = CookedScriptFlags)
+        // minimumHeaderSize pads the header with zeros after the depends map.
+        public byte[] Build(uint packageFlags = CookedScriptFlags, int minimumHeaderSize = 0)
         {
             using var stream = new MemoryStream();
             using var writer = new BinaryWriter(stream);
@@ -108,6 +124,9 @@ namespace MirrorsEdgeTweaks.Tests.TestSupport
             int dependsOffset = (int)stream.Position;
             foreach (var _ in _exports)
                 writer.Write(0);
+
+            if (stream.Position < minimumHeaderSize)
+                writer.Write(new byte[minimumHeaderSize - stream.Position]);
 
             int headerSize = (int)stream.Position;
             var serialOffsets = new List<int>();

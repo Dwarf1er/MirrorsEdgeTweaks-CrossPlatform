@@ -1,7 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
+using MirrorsEdgeTweaks.Helpers;
 using MirrorsEdgeTweaks.Services;
 using MirrorsEdgeTweaks.ViewModels;
-using System.IO;
 using System.Windows;
 
 namespace MirrorsEdgeTweaks
@@ -12,10 +12,6 @@ namespace MirrorsEdgeTweaks
 
         private ServiceProvider? _services;
         private Mutex? _singleInstanceMutex;
-
-        private static string CrashLogDirectory => Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "MirrorsEdgeTweaks", "logs");
 
         protected override void OnStartup(StartupEventArgs e)
         {
@@ -57,10 +53,10 @@ namespace MirrorsEdgeTweaks
             // so a failed binding or command does not end a patching session.
             DispatcherUnhandledException += (_, args) =>
             {
-                LogCrash("DispatcherUnhandledException", args.Exception);
+                CrashLog.Write("DispatcherUnhandledException", args.Exception);
                 System.Windows.MessageBox.Show(
                     "Mirror's Edge Tweaks ran into an unexpected error. " +
-                    $"A crash log with the details was written to:\n{CrashLogDirectory}",
+                    $"A crash log with the details was written to:\n{CrashLog.LogDirectory}",
                     "Mirror's Edge Tweaks - Error",
                     MessageBoxButton.OK,
                     MessageBoxImage.Error);
@@ -69,31 +65,14 @@ namespace MirrorsEdgeTweaks
 
             // The process ends after an exception on another thread, so this can only log it.
             AppDomain.CurrentDomain.UnhandledException += (_, args) =>
-                LogCrash("AppDomainUnhandledException", args.ExceptionObject as Exception);
+                CrashLog.Write("AppDomainUnhandledException", args.ExceptionObject as Exception);
 
             // Faulted tasks that nothing awaited are logged and marked as observed, so they cannot crash the process.
             TaskScheduler.UnobservedTaskException += (_, args) =>
             {
-                LogCrash("UnobservedTaskException", args.Exception);
+                CrashLog.Write("UnobservedTaskException", args.Exception);
                 args.SetObserved();
             };
-        }
-
-        private static void LogCrash(string source, Exception? exception)
-        {
-            try
-            {
-                Directory.CreateDirectory(CrashLogDirectory);
-                string logPath = Path.Combine(CrashLogDirectory, "crash.log");
-                string entry =
-                    $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {source}{Environment.NewLine}" +
-                    $"{exception}{Environment.NewLine}{new string('-', 80)}{Environment.NewLine}";
-                File.AppendAllText(logPath, entry);
-            }
-            catch
-            {
-                // Logging must never introduce its own failure path.
-            }
         }
 
         private static void ConfigureServices(IServiceCollection services)

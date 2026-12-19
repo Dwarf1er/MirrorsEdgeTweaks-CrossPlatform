@@ -221,27 +221,31 @@ namespace MirrorsEdgeTweaks.ViewModels
                     return failures;
                 });
 
-                if (decompressionFailures.Count > 0)
+                // When the startup restore runs, it offers a stock copy of a package with corrupt compressed data,
+                // so only the other failures are warned about here.
+                var warnedFailures = checkLegacyChanges
+                    ? decompressionFailures.Where(failure => !DamagedPackageDetector.IsCorruptData(failure.Error)).ToList()
+                    : decompressionFailures;
+                if (warnedFailures.Count > 0)
                 {
                     readyStatus = "Could not decompress the game packages.";
-                    string packages = string.Join(" and ", decompressionFailures.Select(failure => failure.Package));
-                    string pronoun = decompressionFailures.Count == 1 ? "it" : "them";
+                    string packages = string.Join(" and ", warnedFailures.Select(failure => failure.Package));
+                    string pronoun = warnedFailures.Count == 1 ? "it" : "them";
                     _dialogService.ShowError(
                         $"Mirror's Edge Tweaks could not decompress {packages}, so it cannot apply the tweaks that change {pronoun}.",
-                        decompressionFailures[0].Error, "Package Decompression", DialogMessageType.Warning);
+                        warnedFailures[0].Error, "Package Decompression", DialogMessageType.Warning);
                 }
 
                 if (checkLegacyChanges)
                 {
                     try
                     {
-                        await _legacyRestore.RunAsync(path);
+                        await _legacyRestore.RunAsync(path, decompressionFailures);
                     }
                     catch (Exception ex)
                     {
-                        await _dialogService.ShowErrorAsync(
-                            "Could not check the game files for outdated patches from older versions of Tweaks.",
-                            ex, "Older Tweaks Changes", DialogMessageType.Warning);
+                        await _dialogService.ShowErrorAsync("Could not check or restore the game files.",
+                            ex, "Game Files", DialogMessageType.Warning);
                     }
                 }
 

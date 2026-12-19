@@ -85,18 +85,8 @@ namespace MirrorsEdgeTweaks.Services
                 config.EnginePackagePath = Path.Combine(config.GameDirectoryPath, "TdGame", "CookedPC", "Engine.u");
                 config.TdGamePackagePath = Path.Combine(config.GameDirectoryPath, "TdGame", "CookedPC", "TdGame.u");
 
-                engineLease = TryOpenPackage(config.EnginePackagePath);
-                tdGameLease = TryOpenPackage(config.TdGamePackagePath);
-
-                if (engineLease == null || tdGameLease == null)
-                {
-                    Dispatch(() =>
-                    {
-                        _dialogService.ShowMessage("Error", "Engine.u or TdGame.u could not be loaded. Verify your game files and try again.", DialogMessageType.Error);
-                        _gameStatus.Status = "Failed to load packages.";
-                    });
-                    return;
-                }
+                engineLease = GameFileReadScope.OpenPackage(config.EnginePackagePath);
+                tdGameLease = GameFileReadScope.OpenPackage(config.TdGamePackagePath);
 
                 _session.PackagesLoaded = true;
                 SetupEditors(engineLease.Package, tdGameLease.Package);
@@ -124,18 +114,6 @@ namespace MirrorsEdgeTweaks.Services
             FindEngineFovOffsets(lease.Package, enginePath);
             FindAspectRatioOffset(lease.Package);
             FindConsoleHeightOffset(lease.Package);
-        }
-
-        private static PackageLease? TryOpenPackage(string path)
-        {
-            try
-            {
-                return GameFileReadScope.OpenPackage(path);
-            }
-            catch (Exception)
-            {
-                return null;
-            }
         }
 
         private void SetupEditors(UnrealPackage enginePackage, UnrealPackage tdGamePackage)
