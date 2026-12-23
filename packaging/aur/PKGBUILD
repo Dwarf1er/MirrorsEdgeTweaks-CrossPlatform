@@ -1,0 +1,33 @@
+# Maintainer: Antoine Poulin
+#
+# Installs the self-contained linux-x64 release build with its menu entry and icon.
+# After tagging a release, bump pkgver (the tag with "-" as "_") and run `updpkgsums`.
+pkgname=mirrors-edge-tweaks-bin
+pkgver=5.0.0_avalonia.1
+pkgrel=1
+pkgdesc="Modding, settings and fixes for Mirror's Edge"
+arch=('x86_64')
+url='https://github.com/Dwarf1er/MirrorsEdgeTweaks-CrossPlatform'
+license=('MIT')
+depends=('fontconfig' 'icu' 'libice' 'libsm' 'libx11' 'openssl')
+provides=('mirrors-edge-tweaks')
+conflicts=('mirrors-edge-tweaks')
+options=('!strip' '!debug')
+
+_tag="${pkgver//_/-}"
+_raw="https://raw.githubusercontent.com/Dwarf1er/MirrorsEdgeTweaks-CrossPlatform/$_tag"
+source=("MirrorsEdgeTweaks-$_tag-linux-x64.tar.gz::$url/releases/download/$_tag/MirrorsEdgeTweaks-linux-x64.tar.gz"
+        "LICENSE-$_tag::$_raw/LICENSE"
+        "mirrors-edge-tweaks-$_tag.desktop::$_raw/packaging/linux/mirrors-edge-tweaks.desktop"
+        "mirrors-edge-tweaks-$_tag.png::$_raw/packaging/linux/mirrors-edge-tweaks.png")
+sha256sums=('3a7b2443684a1df72b91e49f903f5865acfba074aaa3ca70bf518dd5f2fd57f2'
+            '3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986'
+            '72ffb2a28cf969d23e57bfedd3514cced9c01cbdca39e6b9769eeb2c5172b835'
+            '44e41a3f04e230b20d13c773c4d086dde7b404ad4763ab4d059fe35e1517a575')
+
+package() {
+  install -Dm755 "$srcdir/Mirror's Edge Tweaks" "$pkgdir/usr/bin/mirrors-edge-tweaks"
+  install -Dm644 "$srcdir/mirrors-edge-tweaks-$_tag.desktop" "$pkgdir/usr/share/applications/mirrors-edge-tweaks.desktop"
+  install -Dm644 "$srcdir/mirrors-edge-tweaks-$_tag.png" "$pkgdir/usr/share/icons/hicolor/256x256/apps/mirrors-edge-tweaks.png"
+  install -Dm644 "$srcdir/LICENSE-$_tag" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
