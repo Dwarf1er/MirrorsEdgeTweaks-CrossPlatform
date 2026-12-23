@@ -61,7 +61,12 @@ namespace MirrorsEdgeTweaks.Services
                     false => UniformSensitivityPatcher.DisabledValue,
                     null => null,
                 },
-                GamepadButtonType = GamepadButtonPatcher.ReadIsPs3(gameDir) == true ? "ps3" : "xbox",
+                GamepadButtonType = GamepadButtonPatcher.ReadIsPs3(gameDir) switch
+                {
+                    true => "ps3",
+                    false => "xbox",
+                    null => null,
+                },
                 ConsoleInstalled = File.Exists(Path.Combine(cookedPc, "MirrorsEdgeConsole.u")),
                 HighResFix = _uiScaling.IsUIScalingActive(gameDir) || intent.HasFlag(LegacyIntent.HighResFix),
                 ReversedDepth = ReversedDepthPatcher.GetState(Path.Combine(gameDir, "Binaries", "MirrorsEdge.exe"))
@@ -73,6 +78,14 @@ namespace MirrorsEdgeTweaks.Services
             };
             (snapshot.HasLoadLastCheckpointKeybind, snapshot.HasRestartTimeTrialKeybind) = ReadExecKeybinds(config);
 
+            // The TdGame.u state below falls back on the FOV, so the FOV is read first.
+            try
+            {
+                if (intent.HasFlag(LegacyIntent.Fov) || EnginePatcher.DetectState(enginePath) != EnginePatchState.Unpatched)
+                    snapshot.Fov = ParseFov(config.Fov) ?? ReadCameraFov(enginePath);
+            }
+            catch { }
+
             try
             {
                 var state = TdGamePatcher.DetectState(tdGamePath);
@@ -82,12 +95,10 @@ namespace MirrorsEdgeTweaks.Services
                 snapshot.TdGamePatched = state.CoreApplied || snapshot.SensEnabled || snapshot.ClipEnabled
                     || snapshot.OnlineSkipEnabled || intent.HasFlag(LegacyIntent.Fov);
             }
-            catch { }
-
-            try
+            catch (UnreadablePackageException)
             {
-                if (intent.HasFlag(LegacyIntent.Fov) || EnginePatcher.DetectState(enginePath) != EnginePatchState.Unpatched)
-                    snapshot.Fov = ParseFov(config.Fov) ?? ReadCameraFov(enginePath);
+                // Applying the FOV always patches both packages, so an FOV-patched Engine.u means that the unreadable TdGame.u had its core patch.
+                snapshot.TdGamePatched = snapshot.Fov != null;
             }
             catch { }
 

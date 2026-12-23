@@ -1,5 +1,6 @@
 using MirrorsEdgeTweaks.Models;
 using MirrorsEdgeTweaks.Services;
+using System.IO;
 using System.Runtime.InteropServices;
 using UELib;
 using UELib.Core;
@@ -126,6 +127,20 @@ namespace MirrorsEdgeTweaks.Helpers
 
     public static class TdGameVersionDetector
     {
+        // A GUID that the Original and the Time Trials Timer Fix share maps to the Original.
+        private static readonly Dictionary<string, string> VersionsByGuid = new(StringComparer.OrdinalIgnoreCase)
+        {
+            // These GUIDs belong to game versions 1.0.0.0 to 1.0.1.0.
+            ["FF6DA87146E12E95C932FBA8D99244B0"] = "Original",
+            ["9C05ED954D0470138B83FB859AFBD97E"] = "TdGame Fix (by Keku)",
+            ["0F92289646781F18A15FDBAF61817238"] = "TdGame Fix + Time Trials Timer Fix",
+
+            // These GUIDs belong to game version 1.1.0.0.
+            ["2090A0F24C332BA658BC549AB764BCFF"] = "Original",
+            ["5B0067B8477495CD827B74B01FCE3862"] = "TdGame Fix (by Keku)",
+            ["18F2F3064301C448B3192E8E0D51E987"] = "TdGame Fix + Time Trials Timer Fix",
+        };
+
         public static string DetectTdGameVersion(string packagePath)
         {
             if (string.IsNullOrEmpty(packagePath) || !System.IO.File.Exists(packagePath))
@@ -138,42 +153,40 @@ namespace MirrorsEdgeTweaks.Helpers
                 using var lease = GameFileReadScope.OpenPackage(packagePath);
                 var package = lease.Package;
 
-                string packageGuid = package.Summary.Guid.ToString();
-                bool hasTimeAttackClock = CheckForTimeAttackClock(package);
-
-                // These GUIDs belong to game versions 1.0.0.0 to 1.0.1.0.
-                if (packageGuid.Equals("FF6DA87146E12E95C932FBA8D99244B0", StringComparison.OrdinalIgnoreCase))
-                {
-                    return hasTimeAttackClock ? "Time Trials Timer Fix (by Nulaft)" : "Original";
-                }
-                if (packageGuid.Equals("9C05ED954D0470138B83FB859AFBD97E", StringComparison.OrdinalIgnoreCase))
-                {
-                    return "TdGame Fix (by Keku)";
-                }
-                if (packageGuid.Equals("0F92289646781F18A15FDBAF61817238", StringComparison.OrdinalIgnoreCase))
-                {
-                    return "TdGame Fix + Time Trials Timer Fix";
-                }
-
-                // These GUIDs belong to game version 1.1.0.0.
-                if (packageGuid.Equals("2090A0F24C332BA658BC549AB764BCFF", StringComparison.OrdinalIgnoreCase))
-                {
-                    return hasTimeAttackClock ? "Time Trials Timer Fix (by Nulaft)" : "Original";
-                }
-                if (packageGuid.Equals("5B0067B8477495CD827B74B01FCE3862", StringComparison.OrdinalIgnoreCase))
-                {
-                    return "TdGame Fix (by Keku)";
-                }
-                if (packageGuid.Equals("18F2F3064301C448B3192E8E0D51E987", StringComparison.OrdinalIgnoreCase))
-                {
-                    return "TdGame Fix + Time Trials Timer Fix";
-                }
-
-                return "Unknown";
+                if (!VersionsByGuid.TryGetValue(package.Summary.Guid.ToString(), out string? version))
+                    return "Unknown";
+                return version == "Original" && CheckForTimeAttackClock(package) ? "Time Trials Timer Fix (by Nulaft)" : version;
             }
             catch (Exception)
             {
                 return "Unknown";
+            }
+        }
+
+        // Reads the GUID straight from the summary, so it also identifies a package whose tables UELib cannot read.
+        // Returns null for an unknown GUID or an unreadable summary.
+        public static string? DetectFromSummary(string packagePath)
+        {
+            try
+            {
+                using var stream = new FileStream(packagePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var reader = new BinaryReader(stream);
+
+                // The folder name follows the tag, the version and the header size.
+                // The package flags and the seven table fields sit between the folder name and the GUID.
+                stream.Position = 12;
+                int folderNameLength = reader.ReadInt32();
+                long folderNameSize = folderNameLength >= 0 ? folderNameLength : -(long)folderNameLength * sizeof(char);
+                stream.Position = 16 + folderNameSize + 8 * sizeof(int);
+                if (stream.Length - stream.Position < 16)
+                    return null;
+
+                string guid = string.Concat(Enumerable.Range(0, 4).Select(_ => reader.ReadUInt32().ToString("X8")));
+                return VersionsByGuid.GetValueOrDefault(guid);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return null;
             }
         }
 

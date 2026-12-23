@@ -48,15 +48,8 @@ namespace MirrorsEdgeTweaks.Helpers
             long timeStepValueOffset;
             long clothIterationsValueOffset;
 
-            using (var package = UnrealLoader.LoadPackage(enginePackagePath, FileAccess.Read))
+            using (var package = UePackageLocator.Load(enginePackagePath))
             {
-                package?.InitializePackage();
-
-                if (package == null)
-                {
-                    throw new InvalidOperationException("Failed to load Engine.u package");
-                }
-
                 UObject? worldInfoDefault = FindDefaultObject(package, "WorldInfo");
                 UObject? skeletalMeshDefault = FindDefaultObject(package, "SkeletalMesh");
 

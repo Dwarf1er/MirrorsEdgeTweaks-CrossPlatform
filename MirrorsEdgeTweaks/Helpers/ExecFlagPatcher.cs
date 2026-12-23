@@ -24,11 +24,7 @@ namespace MirrorsEdgeTweaks.Helpers
                 UnrealPackage? package = null;
                 try
                 {
-                    package = UnrealLoader.LoadPackage(tdGamePath, FileAccess.Read);
-                    package?.InitializePackage();
-
-                    if (package == null)
-                        throw new InvalidOperationException("Failed to load TdGame.u.");
+                    package = UePackageLocator.Load(tdGamePath);
 
                     var function = package.Objects
                         .OfType<UFunction>()

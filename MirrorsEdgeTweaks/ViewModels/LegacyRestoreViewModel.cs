@@ -5,11 +5,19 @@ using System.IO.Compression;
 
 namespace MirrorsEdgeTweaks.ViewModels
 {
-    // Handles game files that older Tweaks releases changed in ways the current patchers cannot manage.
+    // Handles game files that older Tweaks releases changed in ways the current patchers cannot manage,
+    // and packages that Tweaks cannot read.
     public class LegacyRestoreViewModel : BusyViewModel
     {
         private const string UnsupportedChangesIntro =
             "Mirror's Edge Tweaks detected outdated patches from an older version of Tweaks in your game files.";
+
+        private const string DamagedTdGameNote =
+            "Mirror's Edge Tweaks could not tell from the damaged TdGame.u which of these settings were on, so set them again if you used them: " +
+            "FOV-agnostic sensitivity, Compensated near clipping plane, Skip Online Check, Uniform Sensitivity, Gamepad Buttons and Cinematic Faith Model.";
+
+        private const string DamagedEngineNote =
+            "Mirror's Edge Tweaks could not tell from the damaged Engine.u whether the FOV patch was on, so apply your FOV again if you used it.";
 
         private readonly IDialogService _dialogService;
         private readonly IDownloadService _download;
@@ -43,11 +51,13 @@ namespace MirrorsEdgeTweaks.ViewModels
 
         // Runs while the game directory is processed, before the packages are loaded.
         // The caller holds the apply gate, so the flows call the patchers directly.
-        public async Task RunAsync(string gameDirectoryPath)
+        public async Task RunAsync(string gameDirectoryPath, IEnumerable<(string Package, Exception Error)> decompressionFailures)
         {
-            _gameStatus.Status = "Checking for changes from older versions...";
+            _gameStatus.Status = "Checking the game files...";
             string? languageCode = LanguageSettingsViewModel.ReadInstalledLanguageCode(_session.Config);
+            string cookedPc = Path.Combine(gameDirectoryPath, "TdGame", "CookedPC");
             LegacyChangeReport report = await Task.Run(() => LegacyChangeDetector.Detect(gameDirectoryPath, languageCode));
+            IReadOnlyList<LegacyFile> damaged = await Task.Run(() => DamagedPackageDetector.Detect(cookedPc, decompressionFailures));
             TweakSnapshot? pending = _pending.Load(gameDirectoryPath);
 
             if (report.Affects(LegacyFile.Exe))
@@ -56,9 +66,9 @@ namespace MirrorsEdgeTweaks.ViewModels
                     _pending.Save(gameDirectoryPath, await Task.Run(() => _snapshots.Capture(report)));
                 await ShowVerifyDialogAsync(gameDirectoryPath);
             }
-            else if (!report.IsEmpty)
+            else if (!report.IsEmpty || damaged.Count > 0)
             {
-                await RestorePackagesAsync(gameDirectoryPath, languageCode, report, pending);
+                await RestorePackagesAsync(gameDirectoryPath, languageCode, report, damaged, pending);
             }
             else if (pending != null)
             {
@@ -70,7 +80,7 @@ namespace MirrorsEdgeTweaks.ViewModels
         }
 
         private async Task RestorePackagesAsync(string gameDir, string? languageCode, LegacyChangeReport report,
-            TweakSnapshot? pending)
+            IReadOnlyList<LegacyFile> damaged, TweakSnapshot? pending)
         {
             string cookedPc = Path.Combine(gameDir, "TdGame", "CookedPC");
             string enginePath = Path.Combine(cookedPc, "Engine.u");
@@ -78,11 +88,13 @@ namespace MirrorsEdgeTweaks.ViewModels
             string gameVersion = GameVersionHelper.GetGameVersion(gameDir).Version ?? string.Empty;
             await _assetUrls.EnsureLoadedAsync();
 
+            bool engineDamaged = damaged.Contains(LegacyFile.Engine);
+            bool tdGameDamaged = damaged.Contains(LegacyFile.TdGame);
             var assets = new List<RestoreAsset>();
             var notes = new List<string>();
             TweakScope unrestored = TweakScope.None;
 
-            if (report.Affects(LegacyFile.Engine))
+            if (report.Affects(LegacyFile.Engine) || engineDamaged)
             {
                 if (GameVersionHelper.GetEngineDownloadUrl(gameVersion, _assetUrls) is { } url)
                     assets.Add(new RestoreAsset(url, "Engine.u", TweakScope.Engine, new[] { enginePath }, Decompress: true));
@@ -93,15 +105,22 @@ namespace MirrorsEdgeTweaks.ViewModels
                 }
             }
 
-            if (report.Affects(LegacyFile.TdGame))
+            string? tdGameVersion = null;
+            if (report.Affects(LegacyFile.TdGame) || tdGameDamaged)
             {
-                string variant = await Task.Run(() => TdGameVersionDetector.DetectTdGameVersion(tdGamePath));
-                if (GameVersionHelper.GetDownloadUrl(gameVersion, variant, _assetUrls) is { } url)
+                // UELib cannot load a damaged TdGame.u, so its version comes from the GUID in its summary.
+                tdGameVersion = await Task.Run(() => tdGameDamaged
+                    ? TdGameVersionDetector.DetectFromSummary(tdGamePath) ?? TdGameVersionCatalog.Names[0]
+                    : TdGameVersionDetector.DetectTdGameVersion(tdGamePath));
+                if (GameVersionHelper.GetDownloadUrl(gameVersion, tdGameVersion, _assetUrls) is { } url)
                     assets.Add(new RestoreAsset(url, "TdGame.u", TweakScope.TdGame, new[] { tdGamePath }, Decompress: true));
                 else
                 {
-                    notes.Add("TdGame.u cannot be restored automatically, because its TdGame version was not recognised. " +
-                        "Reinstall it from the TdGame version selector instead.");
+                    // A damaged TdGame.u always has a version to download, so only the game version can be unknown.
+                    notes.Add(tdGameDamaged
+                        ? "TdGame.u cannot be restored automatically, because the game version was not recognised."
+                        : "TdGame.u cannot be restored automatically, because its TdGame version was not recognised. " +
+                            "Reinstall it from the TdGame version selector instead.");
                     unrestored |= TweakScope.TdGame;
                 }
             }
@@ -132,21 +151,25 @@ namespace MirrorsEdgeTweaks.ViewModels
                     TweakScope.Characters, CinematicFaithHelper.PackagePaths(gameDir).ToArray(), Decompress: false));
             }
 
+            string intro = Intro(report, damaged);
             string noteText = notes.Count > 0 ? "\n\n" + string.Join("\n\n", notes) : string.Empty;
 
             if (assets.Count == 0)
             {
-                await _dialogService.ShowMessageAsync("Unsupported Game Files",
-                    $"{UnsupportedChangesIntro}{noteText}\n\n" +
-                    "Some tweaks cannot be applied to the affected files until they are restored.",
-                    DialogMessageType.Warning);
+                // LoadPackages reports a damaged package that cannot be restored, so only older changes need this message.
+                if (!report.IsEmpty)
+                    await _dialogService.ShowMessageAsync("Unsupported Game Files",
+                        $"{intro}{noteText}\n\n" +
+                        "Some tweaks cannot be applied to the affected files until they are restored.",
+                        DialogMessageType.Warning);
                 return;
             }
 
-            bool confirmed = await _dialogService.ShowConfirmationAsync("Restore Game Files",
-                $"{UnsupportedChangesIntro}{noteText}\n\n" +
-                "Download stock copies of the affected files and re-apply your tweaks? " +
-                "Until they are restored, some tweaks cannot be applied to them.");
+            string question = !report.IsEmpty
+                ? "Download stock copies of the affected files and re-apply your tweaks? " +
+                    "Until they are restored, some tweaks cannot be applied to them."
+                : damaged.Count == 1 ? "Download a stock copy and re-apply your tweaks?" : "Download stock copies and re-apply your tweaks?";
+            bool confirmed = await _dialogService.ShowConfirmationAsync("Restore Game Files", $"{intro}{noteText}\n\n{question}");
             if (!confirmed)
                 return;
 
@@ -190,7 +213,44 @@ namespace MirrorsEdgeTweaks.ViewModels
             TweakReapplyResult result = await _snapshots.ReapplyAsync(snapshot, scope);
             if (pending != null && unrestored == TweakScope.None)
                 _pending.Clear(gameDir);
-            await ShowSummaryAsync(restored, failures, result, failureDetails);
+            await ShowSummaryAsync(restored, failures, result, failureDetails,
+                RestoredNotes(restoredScope, tdGameVersion, engineDamaged, tdGameDamaged));
+        }
+
+        internal static string Intro(LegacyChangeReport report, IReadOnlyList<LegacyFile> damaged)
+        {
+            var parts = new List<string>();
+            if (!report.IsEmpty)
+                parts.Add(UnsupportedChangesIntro);
+            if (damaged.Count > 0)
+            {
+                string files = string.Join(" and ", damaged.Select(file => file == LegacyFile.Engine ? "Engine.u" : "TdGame.u"));
+                parts.Add(damaged.Count == 1
+                    ? $"{files} is damaged, so Mirror's Edge Tweaks cannot read it."
+                    : $"{files} are damaged, so Mirror's Edge Tweaks cannot read them.");
+            }
+            return string.Join("\n\n", parts);
+        }
+
+        // Names the restored TdGame version, and lists the settings that a damaged package could not reveal.
+        internal static List<string> RestoredNotes(TweakScope restoredScope, string? tdGameVersion, bool engineDamaged, bool tdGameDamaged)
+        {
+            var notes = new List<string>();
+            if (restoredScope.HasFlag(TweakScope.TdGame))
+            {
+                string version = $"The restored TdGame.u is the {tdGameVersion} version.";
+
+                // The Original shares its GUID with the Time Trials Timer Fix, so a damaged copy cannot tell them apart.
+                if (tdGameDamaged && tdGameVersion == TdGameVersionCatalog.Names[0])
+                    version += " If you used the Time Trials Timer Fix or another TdGame version, install it again from the TdGame version selector.";
+
+                notes.Add(version);
+                if (tdGameDamaged)
+                    notes.Add(DamagedTdGameNote);
+            }
+            if (engineDamaged && restoredScope.HasFlag(TweakScope.Engine))
+                notes.Add(DamagedEngineNote);
+            return notes;
         }
 
         // The runtime assets hold compressed packages, but the patchers need Engine.u and TdGame.u decompressed.
@@ -220,7 +280,7 @@ namespace MirrorsEdgeTweaks.ViewModels
         }
 
         private async Task ShowSummaryAsync(List<string> restored, List<string> failures, TweakReapplyResult result,
-            List<string>? restoreDetails = null)
+            List<string>? restoreDetails = null, List<string>? notes = null)
         {
             var parts = new List<string>();
             if (restored.Count > 0)
@@ -231,6 +291,8 @@ namespace MirrorsEdgeTweaks.ViewModels
             if (result.FailedSettings.Count > 0)
                 parts.Add($"Could not re-apply: {string.Join(", ", result.FailedSettings)}. " +
                     "Please review these settings and apply them again.");
+            if (notes != null)
+                parts.AddRange(notes);
 
             if (parts.Count == 0)
                 return;

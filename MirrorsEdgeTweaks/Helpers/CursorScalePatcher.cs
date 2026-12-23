@@ -34,11 +34,14 @@ namespace MirrorsEdgeTweaks.Helpers
 
         static void SetArrowSize(string filePath, int newSize)
         {
+            // The cursor fix decompresses a package before patching it, so a compressed one still has the stock cursor size.
+            if (DecompressionService.IsCompressed(filePath))
+                return;
+
             var patches = new List<(long Offset, byte[] Bytes)>();
 
-            using (var pkg = UnrealLoader.LoadPackage(filePath, FileAccess.Read))
+            using (var pkg = UePackageLocator.Load(filePath))
             {
-                pkg.InitializePackage();
                 var arrow = pkg.Objects.FirstOrDefault(o => (int)o.PackageIndex > 0
                     && o.Name?.ToString() == "Arrow"
                     && o.Class?.Name?.ToString() == "Texture2D");

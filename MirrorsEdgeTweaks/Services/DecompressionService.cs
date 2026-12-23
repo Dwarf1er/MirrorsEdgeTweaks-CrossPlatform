@@ -27,6 +27,11 @@ namespace MirrorsEdgeTweaks.Services
         private const int CompressedChunkSizeBytes = 16;
         private const int DefaultCopyBufferSize = 64 * 1024;
 
+        // Sizes read from a package are checked against these limits before anything is allocated from them.
+        // UE3 compresses in blocks of 128 KB, and no Mirror's Edge package decompresses to anywhere near 1 GB.
+        private const int MaxBlockUncompressedSize = 16 * 1024 * 1024;
+        private const long MaxUncompressedPackageSize = 1L << 30;
+
         private readonly IFileService _fileService;
 
         public DecompressionService(IFileService fileService)
@@ -137,7 +142,7 @@ namespace MirrorsEdgeTweaks.Services
                 && summary.CompressionFlags != 0 && summary.CompressedChunks.Count > 0;
         }
 
-        private static bool IsFullyCompressedPackage(uint secondDword)
+        internal static bool IsFullyCompressedPackage(uint secondDword)
         {
             return secondDword is FullyCompressedMarkerA or FullyCompressedMarkerB or FullyCompressedMarkerC;
         }
@@ -245,12 +250,9 @@ namespace MirrorsEdgeTweaks.Services
 
         private static void DecompressPartiallyCompressedPackage(Stream source, Stream destination, Ue3Summary summary)
         {
-            Ue3CompressedChunk firstChunk = summary.CompressedChunks.OrderBy(chunk => chunk.UncompressedOffset).First();
-            if (firstChunk.CompressedOffset <= 0)
-            {
-                throw new InvalidDataException("Invalid compressed chunk offset.");
-            }
+            RequireChunksInsideFile(summary.CompressedChunks, source.Length);
 
+            Ue3CompressedChunk firstChunk = summary.CompressedChunks.OrderBy(chunk => chunk.UncompressedOffset).First();
             byte[] headerBytes = new byte[firstChunk.CompressedOffset];
             source.Position = 0;
             ReadExactly(source, headerBytes, 0, headerBytes.Length);
@@ -268,13 +270,25 @@ namespace MirrorsEdgeTweaks.Services
             using var reader = new BinaryReader(source, Encoding.UTF8, leaveOpen: true);
             foreach (Ue3CompressedChunk chunk in summary.CompressedChunks.OrderBy(chunk => chunk.UncompressedOffset))
             {
-                if (chunk.UncompressedOffset < 0 || chunk.UncompressedSize < 0 || chunk.CompressedOffset < 0 || chunk.CompressedSize < 0)
+                destination.Position = chunk.UncompressedOffset;
+                DecompressChunkData(reader, source, destination, chunk, summary.CompressionFlags);
+            }
+        }
+
+        // The chunks must lie inside the file and must not overlap once decompressed.
+        private static void RequireChunksInsideFile(IEnumerable<Ue3CompressedChunk> chunks, long sourceLength)
+        {
+            long previousEnd = 0;
+            foreach (Ue3CompressedChunk chunk in chunks.OrderBy(chunk => chunk.UncompressedOffset))
+            {
+                long uncompressedEnd = (long)chunk.UncompressedOffset + chunk.UncompressedSize;
+                if (chunk.UncompressedOffset < previousEnd || chunk.UncompressedSize < 0 || uncompressedEnd > MaxUncompressedPackageSize
+                    || chunk.CompressedOffset <= 0 || chunk.CompressedSize < 0 || (long)chunk.CompressedOffset + chunk.CompressedSize > sourceLength)
                 {
                     throw new InvalidDataException("Encountered invalid chunk boundaries while decompressing.");
                 }
 
-                destination.Position = chunk.UncompressedOffset;
-                DecompressChunkData(reader, source, destination, chunk, summary.CompressionFlags);
+                previousEnd = uncompressedEnd;
             }
         }
 
@@ -348,7 +362,9 @@ namespace MirrorsEdgeTweaks.Services
             _ = reader.ReadInt32(); // BlockSize
             int totalCompressedSize = reader.ReadInt32();
             int totalUncompressedSize = reader.ReadInt32();
-            if (totalCompressedSize < 0 || totalUncompressedSize < 0)
+            long remaining = reader.BaseStream.Length - reader.BaseStream.Position;
+            if (totalCompressedSize < 0 || totalUncompressedSize < 0
+                || totalCompressedSize > remaining || totalUncompressedSize > MaxUncompressedPackageSize)
             {
                 throw new InvalidDataException("Invalid compressed chunk summary sizes.");
             }
@@ -360,7 +376,9 @@ namespace MirrorsEdgeTweaks.Services
             {
                 int blockCompressed = reader.ReadInt32();
                 int blockUncompressed = reader.ReadInt32();
-                if (blockCompressed <= 0 || blockUncompressed <= 0)
+                if (blockCompressed <= 0 || blockUncompressed <= 0
+                    || blockCompressed > totalCompressedSize - compressedSum
+                    || blockUncompressed > Math.Min(MaxBlockUncompressedSize, totalUncompressedSize - uncompressedSum))
                 {
                     throw new InvalidDataException("Invalid block size encountered in compressed chunk.");
                 }
@@ -498,6 +516,12 @@ namespace MirrorsEdgeTweaks.Services
             if (length == 0)
             {
                 return string.Empty;
+            }
+
+            long encodedLength = length > 0 ? length : -(long)length * sizeof(char);
+            if (encodedLength > reader.BaseStream.Length - reader.BaseStream.Position)
+            {
+                throw new EndOfStreamException("Unexpected EOF while reading Unreal string.");
             }
 
             if (length < 0)
