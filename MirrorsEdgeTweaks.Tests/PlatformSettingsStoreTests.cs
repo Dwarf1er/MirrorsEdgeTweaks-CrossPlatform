@@ -41,6 +41,23 @@ namespace MirrorsEdgeTweaks.Tests
         }
 
         [Fact]
+        public void ResolvePath_KeepsAReadOnlyInstallsFileInTheConfigFolder()
+        {
+            string config = Path.Combine(Path.GetTempPath(), "home", ".config");
+
+            Assert.Equal(Path.Combine(config, "mirrors-edge-tweaks", IniFileName),
+                PlatformSettingsStore.ResolvePath("/opt/mirrors-edge-tweaks/", null, isMacOs: false, "/home/player", config));
+        }
+
+        [Fact]
+        public void IsWritable_TellsAWritableFolderFromAMissingOne()
+        {
+            Assert.True(PlatformSettingsStore.IsWritable(_temp.Path));
+            Assert.False(PlatformSettingsStore.IsWritable(Path.Combine(_temp.Path, "missing")));
+            Assert.Empty(Directory.GetFiles(_temp.Path));
+        }
+
+        [Fact]
         public void Save_CreatesTheSettingsFolder()
         {
             string path = Path.Combine(_temp.Path, "Application Support", "MirrorsEdgeTweaks", IniFileName);

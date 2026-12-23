@@ -22,7 +22,10 @@ namespace MirrorsEdgeTweaks.Services
                     AppContext.BaseDirectory,
                     Environment.GetEnvironmentVariable("APPIMAGE"),
                     OperatingSystem.IsMacOS(),
-                    Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)),
+                    Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                    OperatingSystem.IsLinux() && !IsWritable(AppContext.BaseDirectory)
+                        ? Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData)
+                        : null),
                 () => SteamLibraryLocator.FindGameDirectory(SteamLibraryLocator.GetSteamRoots(
                     steamService.GetSteamInstallPath(),
                     Environment.GetFolderPath(Environment.SpecialFolder.UserProfile))))
@@ -63,7 +66,8 @@ namespace MirrorsEdgeTweaks.Services
         // The file sits next to the executable, as upstream keeps it, so Tweaks stays portable.
         // An AppImage runs from a read-only mount whose path changes on every launch, so its file sits next to the AppImage instead.
         // A macOS app bundle must not change after it is signed, so its file goes in the user's Application Support folder.
-        internal static string ResolvePath(string baseDirectory, string? appImagePath, bool isMacOs, string homeDirectory)
+        // A Linux package installs into a read-only folder, so its file goes in ~/.config (readOnlyConfigHome is set only then).
+        internal static string ResolvePath(string baseDirectory, string? appImagePath, bool isMacOs, string homeDirectory, string? readOnlyConfigHome = null)
         {
             if (!string.IsNullOrWhiteSpace(appImagePath) && Path.GetDirectoryName(appImagePath) is { Length: > 0 } appImageDirectory)
                 return Path.Combine(appImageDirectory, IniFileName);
@@ -72,7 +76,23 @@ namespace MirrorsEdgeTweaks.Services
             if (isMacOs && normalized.Contains(".app/Contents/MacOS", StringComparison.Ordinal))
                 return Path.Combine(homeDirectory, "Library", "Application Support", "MirrorsEdgeTweaks", IniFileName);
 
+            if (!string.IsNullOrEmpty(readOnlyConfigHome))
+                return Path.Combine(readOnlyConfigHome, "mirrors-edge-tweaks", IniFileName);
+
             return Path.Combine(baseDirectory, IniFileName);
+        }
+
+        internal static bool IsWritable(string directory)
+        {
+            try
+            {
+                using (File.Create(Path.Combine(directory, Path.GetRandomFileName()), 1, FileOptions.DeleteOnClose)) { }
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return false;
+            }
         }
     }
 }

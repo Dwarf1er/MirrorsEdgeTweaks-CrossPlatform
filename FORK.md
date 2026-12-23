@@ -73,7 +73,7 @@ Port whatever applies, such as a version badge or a new third-party notice.
 | WPF compatibility layer, so upstream's view models and services compile unchanged | `MirrorsEdgeTweaks/Compat/` |
 | Avalonia interface and startup | `*.axaml`, `*.axaml.cs`, `*.Avalonia.cs`, `Program.cs`, `Behaviors/SmoothScroll.cs`, `Helpers/DialogContent.cs`, `Helpers/UiThread.cs`, `Helpers/UserDataFolders.cs` (creates the user data folders that upstream's caches, backups and logs go in) |
 | Services used in place of upstream's outside Windows, registered in `App.axaml.cs` | `Services/WineGameLauncher.cs`, `Services/WineLanguageRegistry.cs`, `Services/UnixSteamService.cs` |
-| Services used on every platform, registered in `App.axaml.cs` | `Services/PlatformSettingsStore.cs` (settings location for AppImage and macOS, and the Steam copy on first launch) |
+| Services used on every platform, registered in `App.axaml.cs` | `Services/PlatformSettingsStore.cs` (settings location for AppImage, macOS and read-only Linux installs, and the Steam copy on first launch) |
 | Wine, Steam and screen helpers | `Helpers/WinePrefix.cs`, `WineRegistryFile.cs`, `WineRunner.cs`, `SteamLibraryLocator.cs`, `ExecutableLocator.cs`, `PeVersionInfo.cs`, `ScreenSizes.cs`, `ScreenResolutions.cs` |
 | Packaging and tooling | `packaging/`, `tools/`, `mise.toml`, `.github/workflows/build.yml` |
 | Tests of the above | Every test file that upstream does not have |
